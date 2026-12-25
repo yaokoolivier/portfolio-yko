@@ -1,0 +1,8 @@
+Portfolio : le site public
+public/index.html      page d'accueil (une page .html par rubrique)
+public/img/            les images
+public/moteur.js       affichage des parties qui changent au clic
+public/formulaires.js  envoi des formulaires (traités par le serveur)
+
+Pour voir le site sur votre ordinateur : décompressez, puis ouvrez public/index.html.
+Le serveur (back-office, statistiques, formulaires) est dans le dossier serveur/.

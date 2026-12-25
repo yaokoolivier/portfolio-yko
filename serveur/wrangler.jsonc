@@ -1,0 +1,12 @@
+// Réglages du serveur Cloudflare.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "portfolio-yko",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // Les pages du site. Le programme passe d'abord partout, sauf sur les images et les scripts (pour compter les visites).
+  "assets": { "directory": "../public", "binding": "ASSETS", "run_worker_first": ["/*", "!/img/*", "!/moteur.js", "!/formulaires.js"] },
+  // La base de données (créée sur votre compte Cloudflare).
+  "d1_databases": [{ "binding": "DB", "database_name": "portfolio", "database_id": "e39a97b3-735f-49e4-b5bd-2daad116a078" }],
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}
