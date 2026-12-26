@@ -94,6 +94,7 @@ async function recevoirCommande(request, env, ctx) {
     .bind(livre, prenom, champ(f, "nomc"), wa, champ(f, "mail"), champ(f, "ville")).run();
   ctx.waitUntil(alerter(env, "Nouvelle commande : " + livre, [["Livre", livre], ["Prénom", prenom], ["Nom", champ(f, "nomc")],
     ["WhatsApp", wa], ["E-mail", champ(f, "mail")], ["Ville", champ(f, "ville")]], champ(f, "mail"), url(request, "/admin/commandes")));
+  ctx.waitUntil(alerterWhatsApp(env, "Nouvelle commande sur votre portfolio", url(request, "/admin/commandes")));
   return Response.json({ ok: true });
 }
 
@@ -107,6 +108,7 @@ async function recevoirMessage(request, env, ctx) {
     .bind(nom, champ(f, "entreprise"), champ(f, "email"), champ(f, "tel", 30), champ(f, "besoin"), champ(f, "budget"), message).run();
   ctx.waitUntil(alerter(env, "Nouveau message de " + nom, [["Nom", nom], ["Entreprise", champ(f, "entreprise")], ["E-mail", champ(f, "email")],
     ["Téléphone", champ(f, "tel", 30)], ["Besoin", champ(f, "besoin")], ["Budget", champ(f, "budget")], ["Message", message]], champ(f, "email"), url(request, "/admin/messages")));
+  ctx.waitUntil(alerterWhatsApp(env, "Nouveau message sur votre portfolio", url(request, "/admin/messages")));
   return Response.json({ ok: true });
 }
 
@@ -136,6 +138,21 @@ async function alerter(env, sujet, lignes, repondreA, lien) {
     if (!r.ok) console.error(JSON.stringify({ alerte: r.status, detail: (await r.text()).slice(0, 300) }));
   } catch (e) {
     console.error(JSON.stringify({ alerte: e.message }));
+  }
+}
+
+// Vous prévient aussi sur WhatsApp (service CallMeBot, non officiel). On n'y envoie ni nom ni message du visiteur.
+// Sans les deux secrets WHATSAPP_NUMERO et CALLMEBOT_CLE, rien n'est envoyé.
+async function alerterWhatsApp(env, titre, lien) {
+  if (!env.WHATSAPP_NUMERO || !env.CALLMEBOT_CLE) return;
+  const demande = new URL("https://api.callmebot.com/whatsapp.php");
+  demande.search = new URLSearchParams({ phone: env.WHATSAPP_NUMERO.trim(), text: titre + "\n" + lien, apikey: env.CALLMEBOT_CLE.trim() });
+  try {
+    const r = await fetch(demande);
+    if (!r.ok) console.error(JSON.stringify({ alerteWhatsApp: r.status }));
+  } catch {
+    // L'adresse contient la clé : on ne l'écrit pas dans le journal.
+    console.error(JSON.stringify({ alerteWhatsApp: "envoi impossible" }));
   }
 }
 
