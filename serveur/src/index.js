@@ -26,8 +26,8 @@ async function router(request, env, ctx) {
   // Un envoi n'est accepté que s'il vient de ce site.
   if (post && request.headers.get("Origin") !== url.origin) return new Response("Refusé.", { status: 403 });
 
-  if (chemin === "/api/commande" && post) return recevoirCommande(request, env);
-  if (chemin === "/api/contact" && post) return recevoirMessage(request, env);
+  if (chemin === "/api/commande" && post) return recevoirCommande(request, env, ctx);
+  if (chemin === "/api/contact" && post) return recevoirMessage(request, env, ctx);
   if (chemin === "/api/clic" && post) return recevoirClic(request, env);
   if (chemin.startsWith("/api/")) return new Response("Introuvable.", { status: 404 });
   if (!(chemin === "/admin" || chemin.startsWith("/admin/"))) return servir(request, env, ctx, url);
@@ -83,7 +83,7 @@ async function lireFormulaire(request) {
 }
 const champ = (f, nom, max = 200) => (f.get(nom) || "").trim().slice(0, max);
 
-async function recevoirCommande(request, env) {
+async function recevoirCommande(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
   const livre = LIVRES[champ(f, "page")], prenom = champ(f, "prenom"), wa = champ(f, "wa", 30);
@@ -92,10 +92,12 @@ async function recevoirCommande(request, env) {
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.
   await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?)")
     .bind(livre, prenom, champ(f, "nomc"), wa, champ(f, "mail"), champ(f, "ville")).run();
+  ctx.waitUntil(alerter(env, "Nouvelle commande : " + livre, [["Livre", livre], ["Prénom", prenom], ["Nom", champ(f, "nomc")],
+    ["WhatsApp", wa], ["E-mail", champ(f, "mail")], ["Ville", champ(f, "ville")]], champ(f, "mail"), url(request, "/admin/commandes")));
   return Response.json({ ok: true });
 }
 
-async function recevoirMessage(request, env) {
+async function recevoirMessage(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
   const nom = champ(f, "nom"), message = champ(f, "message", 4000);
@@ -103,7 +105,38 @@ async function recevoirMessage(request, env) {
   if (await tropDEssais(request, env, "envoi", 5, 600)) return new Response("Trop d'envois.", { status: 429 });
   await env.DB.prepare("INSERT INTO messages (nom, entreprise, email, tel, besoin, budget, message) VALUES (?,?,?,?,?,?,?)")
     .bind(nom, champ(f, "entreprise"), champ(f, "email"), champ(f, "tel", 30), champ(f, "besoin"), champ(f, "budget"), message).run();
+  ctx.waitUntil(alerter(env, "Nouveau message de " + nom, [["Nom", nom], ["Entreprise", champ(f, "entreprise")], ["E-mail", champ(f, "email")],
+    ["Téléphone", champ(f, "tel", 30)], ["Besoin", champ(f, "besoin")], ["Budget", champ(f, "budget")], ["Message", message]], champ(f, "email"), url(request, "/admin/messages")));
   return Response.json({ ok: true });
+}
+
+/* ---------- Alerte par e-mail ---------- */
+
+const url = (request, chemin) => new URL(chemin, request.url).href;
+
+// Vous prévient par e-mail (service Resend). Sans la clé RESEND_API_KEY, rien n'est envoyé.
+// Le message reste dans la base même si l'envoi échoue.
+async function alerter(env, sujet, lignes, repondreA, lien) {
+  const destinataire = env.ALERTE_EMAIL || env.ADMIN_EMAIL;
+  if (!env.RESEND_API_KEY || !destinataire) return;
+  const email = {
+    from: "Portfolio <onboarding@resend.dev>",
+    to: [destinataire],
+    subject: sujet.replace(/\s+/g, " ").slice(0, 150),
+    text: lignes.filter(([, v]) => v).map(([n, v]) => `${n} : ${v}`).join("\n") + "\n\nBack-office : " + lien,
+  };
+  // « Répondre » dans votre boîte mail écrira directement à la personne.
+  if (/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(repondreA)) email.reply_to = repondreA;
+  try {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify(email),
+    });
+    if (!r.ok) console.error(JSON.stringify({ alerte: r.status, detail: (await r.text()).slice(0, 300) }));
+  } catch (e) {
+    console.error(JSON.stringify({ alerte: e.message }));
+  }
 }
 
 /* ---------- Sécurité et connexion ---------- */
