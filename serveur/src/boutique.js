@@ -1,6 +1,6 @@
 // Vente des livres au format PDF, payés avec Paystack.
 //
-// Le parcours : le client saisit son e-mail → il paie chez Paystack → il revient sur /achat
+// Le parcours : le client saisit son e-mail → il paie chez Paystack → il revient sur /achat (la page de remerciement)
 // → le serveur demande à Paystack si le paiement a vraiment réussi → le bouton de téléchargement s'affiche.
 //
 // Réglages : le secret PAYSTACK_CLE_SECRETE (chez Cloudflare, jamais dans le code)
@@ -73,30 +73,60 @@ export async function notification(request, env, o) {
 }
 
 const TEXTES = {
-  fr: { titre: "Votre achat", merci: "Paiement reçu. Merci !", bouton: "Télécharger le PDF", garde: "Gardez l'adresse de cette page : elle permet de télécharger à nouveau (10 fois au plus).",
+  fr: { titre: "Votre achat", mot: "Merci", pret: "Votre livre est prêt", merci: "Paiement reçu. Merci !", bouton: "Télécharger le PDF", garde: "Gardez l'adresse de cette page : elle permet de télécharger à nouveau (10 fois au plus).",
     attente: "Paiement pas encore confirmé", suite: "Si vous venez de payer, patientez une minute puis actualisez.", actualiser: "Actualiser",
     inconnu: "Ce lien n'est pas valable.", epuise: "Nombre de téléchargements atteint. Écrivez-moi pour recevoir un nouveau lien.", retour: "Retour aux livres", aide: "Un souci ? yaoko.olivier@gmail.com" },
-  en: { titre: "Your purchase", merci: "Payment received. Thank you!", bouton: "Download the PDF", garde: "Keep this page's address: it lets you download again (10 times at most).",
+  en: { titre: "Your purchase", mot: "Thank you", pret: "Your book is ready", merci: "Payment received. Thank you!", bouton: "Download the PDF", garde: "Keep this page's address: it lets you download again (10 times at most).",
     attente: "Payment not confirmed yet", suite: "If you have just paid, wait a minute and refresh.", actualiser: "Refresh",
     inconnu: "This link is not valid.", epuise: "Download limit reached. Write to me to get a new link.", retour: "Back to the books", aide: "A problem? yaoko.olivier@gmail.com" },
 };
+
+// La page de remerciement du site, adaptée à l'état du paiement.
+async function remerciement(env, url, langue, { titre, sousTitre, encadre, paye, reference, statut }) {
+  const source = await env.ASSETS.fetch(new URL(langue === "en" ? "/en/merci" : "/merci", url));
+  let html = source.ok ? await source.text() : "";
+  const debut = html.indexOf("<h2", html.indexOf("<main")), fin = html.indexOf("</div></div></section>", debut);
+  if (debut < 0 || fin < 0) return null;
+  const suite = reference ? "reference=" + reference : "";
+  html = html.slice(0, debut) + encadre + html.slice(fin);
+  if (!paye) html = html.replace(/<span aria-hidden="true" style="width: 72px[\s\S]*?<\/span>/, "");
+  html = html
+    .replace(/(<h1[^>]*>)[\s\S]*?(<\/h1>\s*<p[^>]*>)[\s\S]*?<\/p>/, `$1${titre}<span style="color: #faa606">.</span>$2${sousTitre}</p>`)
+    .replace('<meta charset="utf-8">', `<meta charset="utf-8"><base href="${langue === "en" ? "/en/" : "/"}"><meta name="robots" content="noindex">`)
+    .replaceAll(langue === "en" ? 'href="../merci.html"' : 'href="en/merci.html"', `href="/achat?${langue === "en" ? "" : "lang=en&amp;"}${suite}"`);
+  return new Response(html, { status: statut, headers: {
+    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
+  } });
+}
+
+const H2 = `<h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 24px; color: #271d76">`;
+const TEXTE = `<p style="margin: 0; max-width: 460px; line-height: 1.7">`;
+const BOUTON = "display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px; border-radius: 10px; font: 600 16px Inter, sans-serif; text-decoration: none; ";
+const PLEIN = BOUTON + "background: #faa606; color: #271d76", CONTOUR = BOUTON + "border: 1px solid #271d76; color: #271d76";
 
 // La page où le client revient après avoir payé.
 export async function pageAchat(request, env, o, url) {
   const langue = url.searchParams.get("lang") === "en" ? "en" : "fr", t = TEXTES[langue];
   const reference = url.searchParams.get("reference") || "";
-  const vue = (corps, statut = 200) => o.page(t.titre, `<div class="entree"><h1>${t.titre}</h1>${corps}
-<p><a href="${langue === "en" ? "/en" : ""}/livres">${t.retour}</a></p><p><small>${t.aide}</small></p></div>`, { statut, menu: false, langue });
-  if (!REFERENCE.test(reference)) return vue(`<p>${t.inconnu}</p>`, 404);
-  let p;
-  try { p = await verifier(env, o, request, reference); } catch (e) {
-    console.error(JSON.stringify({ paystack: e.message }));
-    p = { paye_le: null };
+  let p = null, valide = REFERENCE.test(reference);
+  if (valide) {
+    try { p = await verifier(env, o, request, reference); } catch (e) {
+      console.error(JSON.stringify({ paystack: e.message }));
+      p = { paye_le: null };
+    }
+    valide = Boolean(p);
   }
-  if (!p) return vue(`<p>${t.inconnu}</p>`, 404);
-  const ici = `/achat?${langue === "en" ? "lang=en&" : ""}reference=${reference}`;
-  if (!p.paye_le) return vue(`<p><strong>${t.attente}</strong></p><p>${t.suite}</p><p><a class="action" href="${ici}">${t.actualiser}</a></p>`);
-  return vue(`<p><strong>${t.merci}</strong></p><p><a class="action" href="/achat/pdf?reference=${reference}">${t.bouton}</a></p><p><small>${t.garde}</small></p>`);
+  const paye = Boolean(p?.paye_le), ici = `/achat?${langue === "en" ? "lang=en&amp;" : ""}reference=${reference}`;
+  const retour = `<a href="${langue === "en" ? "/en" : ""}/livres" style="${CONTOUR}">${t.retour}</a>`;
+  const corps = !valide ? `${H2}${t.inconnu}</h2>`
+    : !paye ? `${H2}${t.attente}</h2>${TEXTE}${t.suite}</p><a href="${ici}" style="${PLEIN}">${t.actualiser}</a>`
+    : `${H2}${t.pret}</h2>${TEXTE}${t.garde}</p><a href="/achat/pdf?reference=${reference}" style="${PLEIN}">${t.bouton}</a>`;
+  const statut = valide ? 200 : 404;
+  const page = await remerciement(env, url, langue, {
+    titre: paye ? t.mot : t.titre, sousTitre: paye ? t.merci : "", encadre: `${corps}${retour}${TEXTE}<small>${t.aide}</small></p>`,
+    paye, reference: valide ? reference : "", statut });
+  // Secours si la page du site est introuvable : une page simple, avec les mêmes boutons.
+  return page || o.page(t.titre, `<div class="entree">${corps}<p>${retour}</p></div>`, { statut, menu: false, langue });
 }
 
 // Envoie le PDF, uniquement pour un paiement confirmé.

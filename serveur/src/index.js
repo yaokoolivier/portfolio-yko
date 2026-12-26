@@ -116,7 +116,7 @@ async function recevoirCommande(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
   const id = champ(f, "page"), livre = LIVRES[id], prenom = champ(f, "prenom"), wa = champ(f, "wa", 30);
-  if (!livre || !prenom || wa.replace(/\D/g, "").length < 8) return new Response("Champs manquants.", { status: 400 });
+  if (!livre) return new Response("Champs manquants.", { status: 400 });
   if (await tropDEssais(request, env, "envoi", 5, 600)) return new Response("Trop d'envois.", { status: 429 });
   // Livre en vente en ligne : on envoie le client payer chez Paystack.
   if (await boutique.enVente(env, id)) {
@@ -126,6 +126,7 @@ async function recevoirCommande(request, env, ctx) {
       id, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
     return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
   }
+  if (!prenom || wa.replace(/\D/g, "").length < 8) return new Response("Champs manquants.", { status: 400 });
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.
   await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?)")
     .bind(livre, prenom, champ(f, "nomc"), wa, champ(f, "mail"), champ(f, "ville")).run();
@@ -322,8 +323,8 @@ const actions = (table, r) => `<p><form method="post" action="/admin/${table}/st
 async function pageCommandes(env) {
   const { results } = await env.DB.prepare("SELECT * FROM commandes ORDER BY id DESC LIMIT 200").all();
   return page("Commandes", `<h1>Commandes (${results.length})</h1><p><a href="/admin/export.csv">Exporter pour Excel</a></p>` +
-    (results.map((r) => `<article><strong>${e(r.prenom)} ${e(r.nom)}</strong> · ${e(r.livre)}<br><small>${e(r.cree_le)} · ${e(r.ville)} ${e(r.email)}</small><br>
-<a href="${lienWhatsApp(r.whatsapp)}" rel="noreferrer">WhatsApp ${e(r.whatsapp)}</a>${actions("commandes", r)}</article>`).join("") || "<p>Aucune commande pour le moment.</p>"));
+    (results.map((r) => `<article><strong>${e(r.prenom || r.email)} ${e(r.nom)}</strong> · ${e(r.livre)}<br><small>${e(r.cree_le)} · ${e(r.ville)} ${e(r.email)}</small><br>
+${r.whatsapp ? `<a href="${lienWhatsApp(r.whatsapp)}" rel="noreferrer">WhatsApp ${e(r.whatsapp)}</a>` : ""}${actions("commandes", r)}</article>`).join("") || "<p>Aucune commande pour le moment.</p>"));
 }
 
 async function pageMessages(env) {

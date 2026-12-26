@@ -26,9 +26,13 @@ async function ykEnvoyer(form) {
 if (document.querySelector('.fiche-outil.commande')) {
   fetch('/api/livres').then((r) => r.json()).then(({ actifs }) => actifs.forEach((id) => {
     const fiche = document.getElementById(id); if (!fiche) return;
-    fiche.querySelector('input[type="email"]').required = true;
-    fiche.querySelector('input[name^="ville"]').closest('form > div').hidden = true;
-    fiche.querySelector('input[name^="ville"]').closest('form > div').style.display = 'none';
+    // Achat en ligne : seule l'adresse e-mail est demandée (Paystack l'exige pour ouvrir le paiement).
+    fiche.querySelectorAll('form input').forEach((champ) => {
+      const mail = champ.type === 'email';
+      champ.required = mail;
+      champ.parentElement.style.display = mail ? '' : 'none';
+    });
+    fiche.querySelectorAll('form > div').forEach((rang) => { if (!rang.querySelector('input[type="email"]')) rang.style.display = 'none'; });
     fiche.querySelector('button[type="submit"]').textContent = 'Pay 2,500 FCFA';
     fiche.querySelector('form + p').textContent = 'Secure payment by Paystack. Download your PDF right after.';
   })).catch(() => {});
