@@ -1,8 +1,10 @@
 // Serveur du portfolio.
 // 1. reçoit les formulaires du site (/api/...)
 // 2. affiche le back-office (/admin...), réservé à la personne qui connaît le mot de passe.
+// 3. vend les livres en PDF (voir boutique.js).
 
 import { noter, chiffres, CLICS } from "./visites.js";
+import * as boutique from "./boutique.js";
 
 const LIVRES = { "commande-0": "L'Art du Prompting", "commande-1": "Créez des vidéos réalistes avec l'IA" };
 const STATUTS = { commandes: ["Nouvelle", "Payée", "Livrée"], messages: ["À traiter", "Répondu"] };
@@ -23,11 +25,17 @@ export default {
 async function router(request, env, ctx) {
   const url = new URL(request.url), chemin = url.pathname.replace(/\/+$/, "") || "/", post = request.method === "POST";
 
+  // Exception à la règle suivante : Paystack écrit depuis ses propres serveurs.
+  if (chemin === "/api/paystack" && post) return boutique.notification(request, env, outils(env, ctx));
+
   // Un envoi n'est accepté que s'il vient de ce site.
   if (post && request.headers.get("Origin") !== url.origin) return new Response("Refusé.", { status: 403 });
 
   if (chemin === "/api/commande" && post) return recevoirCommande(request, env, ctx);
   if (chemin === "/api/contact" && post) return recevoirMessage(request, env, ctx);
+  if (chemin === "/api/livres" && !post) return livresEnVente(env);
+  if (chemin === "/achat" && !post) return boutique.pageAchat(request, env, outils(env, ctx), url);
+  if (chemin === "/achat/pdf" && request.method === "GET") return boutique.telecharger(request, env, outils(env, ctx), url, LIVRES);
   if (chemin === "/api/clic" && post) return recevoirClic(request, env);
   if (chemin.startsWith("/api/")) return new Response("Introuvable.", { status: 404 });
   if (!(chemin === "/admin" || chemin.startsWith("/admin/"))) return servir(request, env, ctx, url);
@@ -43,11 +51,14 @@ async function router(request, env, ctx) {
     const m = chemin.match(/^\/admin\/(commandes|messages)\/(statut|supprimer)$/);
     if (m) return modifier(request, env, m[1], m[2]);
     if (chemin === "/admin/liens") return creerLien(request, env);
+    if (chemin === "/admin/livres/pdf") return boutique.deposerPdf(request, env, outils(env, ctx), url, LIVRES);
+    if (chemin === "/admin/livres/essai") return boutique.essai(request, env, outils(env, ctx), url, LIVRES);
   } else {
     if (chemin === "/admin") return pageVisites(env, url);
     if (chemin === "/admin/commandes") return pageCommandes(env);
     if (chemin === "/admin/messages") return pageMessages(env);
     if (chemin === "/admin/export.csv") return exporter(env);
+    if (chemin === "/admin/livres") return boutique.pageLivres(env, outils(env, ctx), url, LIVRES);
   }
   return new Response("Introuvable.", { status: 404 });
 }
@@ -83,12 +94,38 @@ async function lireFormulaire(request) {
 }
 const champ = (f, nom, max = 200) => (f.get(nom) || "").trim().slice(0, max);
 
+// Ce dont la boutique a besoin dans ce fichier.
+const outils = (env, ctx) => ({
+  page, e, hex, lireFormulaire,
+  // Vous prévient qu'un paiement vient d'être confirmé.
+  prevenir: (request, p) => {
+    const sujet = (p.essai ? "Essai réussi : " : "Paiement reçu : ") + LIVRES[p.livre];
+    ctx.waitUntil(alerter(env, sujet, [["Livre", LIVRES[p.livre]], ["Montant", p.montant / 100 + " FCFA"]], "", url(request, "/admin/commandes")));
+    ctx.waitUntil(alerterWhatsApp(env, "Paiement reçu sur votre portfolio", url(request, "/admin/commandes")));
+  },
+});
+
+// Indique à la page Livres quels livres peuvent être payés en ligne.
+async function livresEnVente(env) {
+  const actifs = [];
+  for (const id of Object.keys(LIVRES)) if (await boutique.enVente(env, id)) actifs.push(id);
+  return Response.json({ actifs }, { headers: { "Cache-Control": "no-store" } });
+}
+
 async function recevoirCommande(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
-  const livre = LIVRES[champ(f, "page")], prenom = champ(f, "prenom"), wa = champ(f, "wa", 30);
+  const id = champ(f, "page"), livre = LIVRES[id], prenom = champ(f, "prenom"), wa = champ(f, "wa", 30);
   if (!livre || !prenom || wa.replace(/\D/g, "").length < 8) return new Response("Champs manquants.", { status: 400 });
   if (await tropDEssais(request, env, "envoi", 5, 600)) return new Response("Trop d'envois.", { status: 429 });
+  // Livre en vente en ligne : on envoie le client payer chez Paystack.
+  if (await boutique.enVente(env, id)) {
+    const mail = champ(f, "mail");
+    if (!/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(mail)) return new Response("Adresse e-mail nécessaire.", { status: 400 });
+    const paiement = await boutique.preparerPaiement(request, env, outils(env, ctx), {
+      id, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
+    return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
+  }
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.
   await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?)")
     .bind(livre, prenom, champ(f, "nomc"), wa, champ(f, "mail"), champ(f, "ville")).run();
@@ -247,9 +284,9 @@ async function exporter(env) {
 const e = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const aller = (vers, entetes = {}) => new Response(null, { status: 303, headers: { Location: vers, "Cache-Control": "no-store", ...entetes } });
 
-function page(titre, corps, { statut = 200, menu = true } = {}) {
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>${titre} · Back-office</title><style>
+function page(titre, corps, { statut = 200, menu = true, langue = "fr" } = {}) {
+  const html = `<!doctype html><html lang="${langue}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${titre} · ${menu ? "Back-office" : "YAO Koffi Olivier"}</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f7f6fc;color:#2e2e48;font:16px/1.5 Inter,system-ui,sans-serif}
 header,main{max-width:860px;margin:auto;padding:16px}header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 h1{color:#271d76;font-size:24px}a{color:#271d76}article{background:#fff;border-radius:14px;padding:16px;margin:0 0 12px;border-left:4px solid #faa606;overflow-wrap:anywhere}
@@ -259,11 +296,12 @@ button{background:#271d76;color:#fff;border:0;cursor:pointer}.rouge{background:#
 table{width:100%;border-collapse:collapse;table-layout:fixed}td{padding:5px 0;border-bottom:1px solid #eeedf6;overflow-wrap:anywhere;vertical-align:middle}td:last-child{text-align:right;width:52px}td:nth-child(2){width:38%}
 progress{width:100%;height:8px;accent-color:#faa606}h2{font-size:18px;color:#271d76;margin:24px 0 8px}
 .entree{max-width:380px;margin:8vh auto}.entree input,.entree button{width:100%;margin:6px 0}
+.action{display:block;text-align:center;background:#faa606;color:#271d76;font-weight:600;padding:12px 18px;border-radius:10px;text-decoration:none}
 </style></head><body>
-${menu ? `<header><strong>Back-office</strong><a href="/admin">Visites</a><a href="/admin/commandes">Commandes</a><a href="/admin/messages">Messages</a><a href="/">Voir le site</a><form method="post" action="/admin/deconnexion"><button>Se déconnecter</button></form></header>` : ""}
+${menu ? `<header><strong>Back-office</strong><a href="/admin">Visites</a><a href="/admin/commandes">Commandes</a><a href="/admin/messages">Messages</a><a href="/admin/livres">Livres</a><a href="/">Voir le site</a><form method="post" action="/admin/deconnexion"><button>Se déconnecter</button></form></header>` : ""}
 <main>${corps}</main></body></html>`;
   return new Response(html, { status: statut, headers: {
-    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY",
+    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   } });
 }

@@ -8,5 +8,7 @@
   "assets": { "directory": "../public", "binding": "ASSETS", "run_worker_first": ["/*", "!/img/*", "!/moteur.js", "!/formulaires.js"] },
   // La base de données (créée sur votre compte Cloudflare).
   "d1_databases": [{ "binding": "DB", "database_name": "portfolio", "database_id": "e39a97b3-735f-49e4-b5bd-2daad116a078" }],
+  // Espace privé où sont rangés les PDF des livres.
+  "kv_namespaces": [{ "binding": "LIVRES_PDF", "id": "a529ba0b00ca4fc189fed124f2d6dbce" }],
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }

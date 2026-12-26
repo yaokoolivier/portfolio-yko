@@ -14,11 +14,22 @@ async function ykEnvoyer(form) {
   if (!note) { note = document.createElement('p'); note.className = 'yk-note'; note.setAttribute('role', 'status'); form.appendChild(note); }
   note.textContent = 'Sending…';
   try {
-    const r = await fetch(contact ? '/api/contact' : '/api/commande', { method: 'POST', body: new URLSearchParams([...[...new FormData(form)].map(([k, v]) => [k.replace(/\d+$/, ''), v]), ['page', form.closest('[id]')?.id || '']]) });
+    const r = await fetch(contact ? '/api/contact' : '/api/commande', { method: 'POST', body: new URLSearchParams([...[...new FormData(form)].map(([k, v]) => [k.replace(/\d+$/, ''), v]), ['page', form.closest('[id]')?.id || ''], ['langue', document.documentElement.lang]]) });
     if (!r.ok) throw new Error(r.status);
     if (contact) { form.reset(); note.textContent = 'Thank you, your message has been sent.'; }
-    else location.href = 'merci.html';
+    else location.href = (await r.json()).paiement || 'merci.html';
   } catch (err) {
     note.textContent = "Sending failed. Write to me on WhatsApp or at yaoko.olivier@gmail.com.";
   }
+}
+// Livres en vente en ligne : le formulaire mène au paiement, l'e-mail devient obligatoire.
+if (document.querySelector('.fiche-outil.commande')) {
+  fetch('/api/livres').then((r) => r.json()).then(({ actifs }) => actifs.forEach((id) => {
+    const fiche = document.getElementById(id); if (!fiche) return;
+    fiche.querySelector('input[type="email"]').required = true;
+    fiche.querySelector('input[name^="ville"]').closest('form > div').hidden = true;
+    fiche.querySelector('input[name^="ville"]').closest('form > div').style.display = 'none';
+    fiche.querySelector('button[type="submit"]').textContent = 'Pay 2,500 FCFA';
+    fiche.querySelector('form + p').textContent = 'Secure payment by Paystack. Download your PDF right after.';
+  })).catch(() => {});
 }

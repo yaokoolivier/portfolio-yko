@@ -24,3 +24,8 @@ CREATE TABLE IF NOT EXISTS visites (
 CREATE INDEX IF NOT EXISTS visites_quand ON visites (quand);
 CREATE TABLE IF NOT EXISTS sels (jour TEXT PRIMARY KEY, sel TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS liens (code TEXT PRIMARY KEY, nom TEXT NOT NULL, cree_le TEXT NOT NULL DEFAULT (datetime('now')));
+-- Paiements en ligne des livres (Paystack). La « référence » secrète sert aussi de lien de téléchargement.
+CREATE TABLE IF NOT EXISTS paiements (
+  reference TEXT PRIMARY KEY, commande INTEGER NOT NULL, livre TEXT NOT NULL, montant INTEGER NOT NULL,
+  essai INTEGER NOT NULL DEFAULT 0, paye_le TEXT, telechargements INTEGER NOT NULL DEFAULT 0
+);
