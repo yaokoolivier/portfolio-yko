@@ -6,6 +6,8 @@
 // Réglages : le secret PAYSTACK_CLE_SECRETE (chez Cloudflare, jamais dans le code)
 // et les PDF déposés dans /admin/livres (rangés dans un espace privé « KV », invisible du public).
 
+import { UTILISATIONS } from "./codes.js";
+
 export const PRIX = 2500; // en FCFA
 const MONTANT = PRIX * 100; // Paystack compte en centièmes, même pour le franc CFA
 const TAILLE_MAX = 25 * 1024 * 1024;
@@ -47,6 +49,23 @@ export async function preparerPaiement(request, env, o, { id, titre, client, lan
   return adresse;
 }
 
+// Code à 100 % : rien à payer, donc pas de Paystack. Le livre est accordé tout de suite.
+// La limite d'utilisations est contrôlée dans la même opération que l'enregistrement, pour ne pas être dépassée.
+export async function offrir(request, env, o, { id, titre, client, langue, promo }) {
+  const reference = "yk-" + o.hex(crypto.getRandomValues(new Uint8Array(16)));
+  const ligne = await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?) RETURNING id")
+    .bind(titre + " (code " + promo.code + ")", client.prenom, client.nom, client.wa, client.mail, client.ville).first();
+  const [ajout] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO paiements (reference, commande, livre, montant, essai, paye_le)
+      SELECT ?,?,?,0,0,datetime('now') FROM codes WHERE code = ? AND (max = 0 OR ${UTILISATIONS} < max)`).bind(reference, ligne.id, id, promo.code),
+    env.DB.prepare("INSERT INTO codes_utilises (reference, code) SELECT reference, ? FROM paiements WHERE reference = ?").bind(promo.code, reference),
+  ]);
+  if (!ajout.meta.changes) { await env.DB.prepare("DELETE FROM commandes WHERE id = ?").bind(ligne.id).run(); return null; }
+  await env.DB.prepare("UPDATE commandes SET statut = 'Payée' WHERE id = ?").bind(ligne.id).run();
+  await o.prevenir(request, { livre: id, montant: 0, essai: 0 });
+  return new URL("/achat?" + (langue === "en" ? "lang=en&" : "") + "reference=" + reference, request.url).href;
+}
+
 // Demande à Paystack l'état du paiement. C'est la seule preuve acceptée.
 async function verifier(env, o, request, reference) {
   const p = await env.DB.prepare("SELECT * FROM paiements WHERE reference = ?").bind(reference).first();
@@ -75,10 +94,10 @@ export async function notification(request, env, o) {
 }
 
 const TEXTES = {
-  fr: { titre: "Votre achat", telechargement: "Téléchargement", commande: "Merci pour votre achat.", bravo: "Bonne lecture", encore: "Télécharger à nouveau", suivant: "J'ai mon PDF : continuer", mot: "Merci", pret: "Votre livre est prêt", merci: "Paiement reçu. Merci !", bouton: "Télécharger le PDF", garde: "Gardez l'adresse de cette page : elle permet de télécharger à nouveau (10 fois au plus).",
+  fr: { titre: "Votre achat", telechargement: "Téléchargement", commande: "Merci pour votre achat.", bravo: "Bonne lecture", encore: "Télécharger à nouveau", suivant: "J'ai mon PDF : continuer", mot: "Merci", pret: "Votre livre est prêt", merci: "Paiement reçu. Merci !", offert: "Votre code a été accepté.", bouton: "Télécharger le PDF", garde: "Gardez l'adresse de cette page : elle permet de télécharger à nouveau (10 fois au plus).",
     attente: "Paiement pas encore confirmé", suite: "Si vous venez de payer, patientez une minute puis actualisez.", actualiser: "Actualiser",
     inconnu: "Ce lien n'est pas valable.", epuise: "Nombre de téléchargements atteint. Écrivez-moi pour recevoir un nouveau lien.", retour: "Retour aux livres", aide: "Un souci ? yaoko.olivier@gmail.com" },
-  en: { titre: "Your purchase", telechargement: "Download", commande: "Thank you for your purchase.", bravo: "Enjoy your reading", encore: "Download again", suivant: "I have my PDF: continue", mot: "Thank you", pret: "Your book is ready", merci: "Payment received. Thank you!", bouton: "Download the PDF", garde: "Keep this page's address: it lets you download again (10 times at most).",
+  en: { titre: "Your purchase", telechargement: "Download", commande: "Thank you for your purchase.", bravo: "Enjoy your reading", encore: "Download again", suivant: "I have my PDF: continue", mot: "Thank you", pret: "Your book is ready", merci: "Payment received. Thank you!", offert: "Your code has been accepted.", bouton: "Download the PDF", garde: "Keep this page's address: it lets you download again (10 times at most).",
     attente: "Payment not confirmed yet", suite: "If you have just paid, wait a minute and refresh.", actualiser: "Refresh",
     inconnu: "This link is not valid.", epuise: "Download limit reached. Write to me to get a new link.", retour: "Back to the books", aide: "A problem? yaoko.olivier@gmail.com" },
 };
@@ -141,7 +160,7 @@ export async function pageAchat(request, env, o, url) {
     : `${H2}${t.pret}</h2>${TEXTE}${t.garde}</p><a id="telecharger" href="/achat/pdf?reference=${reference}" style="${PLEIN}">${t.bouton}</a><a href="${ici}&amp;fini=1">${t.suivant}</a>${versRemerciement(reference, langue)}`;
   const statut = valide ? 200 : 404;
   const page = await remerciement(env, url, langue, {
-    titre: fini ? t.mot : paye ? t.telechargement : t.titre, sousTitre: fini ? t.commande : paye ? t.merci : "", encadre: `${corps}${retour}${TEXTE}<small>${t.aide}</small></p>`,
+    titre: fini ? t.mot : paye ? t.telechargement : t.titre, sousTitre: fini ? t.commande : paye ? (p.montant === 0 ? t.offert : t.merci) : "", encadre: `${corps}${retour}${TEXTE}<small>${t.aide}</small></p>`,
     paye, reference: valide ? reference : "", statut });
   // Secours si la page du site est introuvable : une page simple, avec les mêmes boutons.
   return page || o.page(t.titre, `<div class="entree">${corps}<p>${retour}</p></div>`, { statut, menu: false, langue });

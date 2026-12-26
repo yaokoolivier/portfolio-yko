@@ -104,7 +104,7 @@ const outils = (env, ctx) => ({
   page, e, hex, lireFormulaire,
   // Vous prévient qu'un paiement vient d'être confirmé.
   prevenir: (request, p) => {
-    const sujet = (p.essai ? "Essai réussi : " : "Paiement reçu : ") + LIVRES[p.livre];
+    const sujet = (p.essai ? "Essai réussi : " : p.montant ? "Paiement reçu : " : "Livre offert par code : ") + LIVRES[p.livre];
     ctx.waitUntil(alerter(env, sujet, [["Livre", LIVRES[p.livre]], ["Montant", p.montant / 100 + " FCFA"]], "", url(request, "/admin/commandes")));
     ctx.waitUntil(alerterWhatsApp(env, "Paiement reçu sur votre portfolio", url(request, "/admin/commandes")));
   },
@@ -139,7 +139,8 @@ async function recevoirCommande(request, env, ctx) {
     const saisi = champ(f, "code", 30);
     const promo = saisi ? await codes.appliquer(env, saisi, id, boutique.PRIX) : null;
     if (saisi && !promo) return new Response("Code promo non valable.", { status: 409 });
-    const paiement = await boutique.preparerPaiement(request, env, outils(env, ctx), {
+    const acheter = promo && promo.prix === 0 ? boutique.offrir : boutique.preparerPaiement;
+    const paiement = await acheter(request, env, outils(env, ctx), {
       id, promo, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
     return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
   }

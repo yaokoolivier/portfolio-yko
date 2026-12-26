@@ -40,9 +40,10 @@ function ykCodePromo(fiche, id) {
     let r = null;
     if (code.length >= 3) r = await fetch('/api/code?' + new URLSearchParams({ code, livre: id })).then((x) => (x.ok ? x.json() : null)).catch(() => null);
     if (tour !== dernier) return;
+    const offert = r && r.prix === 0;
     const prix = r && r.prix ? r.prix.toLocaleString('en-US') + ' FCFA' : '';
-    message.textContent = prix ? r.pourcent + '% off: you will pay ' + prix + '.' : r ? 'This code is not valid for this book.' : '';
-    bouton.textContent = 'Confirm payment' + (prix ? ' · ' + prix : '');
+    message.textContent = offert ? '100% off: the book is free.' : prix ? r.pourcent + '% off: you will pay ' + prix + '.' : r ? 'This code is not valid for this book.' : '';
+    bouton.textContent = offert ? 'Get the book for free' : 'Confirm payment' + (prix ? ' · ' + prix : '');
   };
   champ.addEventListener('input', () => { clearTimeout(attente); attente = setTimeout(verifier, 600); });
   // Lien envoyé par le vendeur : /livres?code=…&livre=… remplit le code et ouvre le formulaire.
