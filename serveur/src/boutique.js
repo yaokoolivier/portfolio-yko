@@ -29,15 +29,17 @@ function paystack(env, chemin, corps) {
 }
 
 // Enregistre la commande, puis demande à Paystack l'adresse de sa page de paiement.
-export async function preparerPaiement(request, env, o, { id, titre, client, langue }) {
+export async function preparerPaiement(request, env, o, { id, titre, client, langue, promo }) {
+  const montant = promo ? promo.prix * 100 : MONTANT;
   const reference = "yk-" + o.hex(crypto.getRandomValues(new Uint8Array(16)));
   const essai = mode(env) === "test" ? 1 : 0;
   const ligne = await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?) RETURNING id")
-    .bind(titre + (essai ? " (essai)" : ""), client.prenom, client.nom, client.wa, client.mail, client.ville).first();
+    .bind(titre + (promo ? " (code " + promo.code + ")" : "") + (essai ? " (essai)" : ""), client.prenom, client.nom, client.wa, client.mail, client.ville).first();
   await env.DB.prepare("INSERT INTO paiements (reference, commande, livre, montant, essai) VALUES (?,?,?,?,?)")
-    .bind(reference, ligne.id, id, MONTANT, essai).run();
+    .bind(reference, ligne.id, id, montant, essai).run();
+  if (promo) await env.DB.prepare("INSERT INTO codes_utilises (reference, code) VALUES (?,?)").bind(reference, promo.code).run();
   const r = await paystack(env, "/transaction/initialize", {
-    email: client.mail, amount: MONTANT, currency: "XOF", reference,
+    email: client.mail, amount: montant, currency: "XOF", reference,
     callback_url: new URL("/achat" + (langue === "en" ? "?lang=en" : ""), request.url).href,
   });
   const adresse = r.ok ? (await r.json()).data?.authorization_url : null;
@@ -53,7 +55,7 @@ async function verifier(env, o, request, reference) {
   // 400 ou 404 : Paystack ne connaît pas (encore) ce paiement. Autre erreur : on réessaiera.
   if (!r.ok) { if (r.status === 400 || r.status === 404) return p; throw new Error("Paystack " + r.status); }
   const d = (await r.json()).data;
-  if (d?.status !== "success" || d.amount !== p.montant || d.currency !== "XOF" || d.reference !== reference) return p;
+  if (d?.status !== "success" || (d.requested_amount ?? d.amount) !== p.montant || d.amount < p.montant || d.currency !== "XOF" || d.reference !== reference) return p;
   const maj = await env.DB.prepare("UPDATE paiements SET paye_le = datetime('now') WHERE reference = ? AND paye_le IS NULL").bind(reference).run();
   if (maj.meta.changes) { // une seule fois, même si le client et Paystack se présentent en même temps
     await env.DB.prepare("UPDATE commandes SET statut = 'Payée' WHERE id = ?").bind(p.commande).run();

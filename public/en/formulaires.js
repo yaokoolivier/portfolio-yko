@@ -19,7 +19,38 @@ async function ykEnvoyer(form) {
     if (contact) { form.reset(); note.textContent = 'Thank you, your message has been sent.'; }
     else location.href = (await r.json()).paiement || 'merci.html';
   } catch (err) {
-    note.textContent = "Sending failed. Write to me on WhatsApp or at yaoko.olivier@gmail.com.";
+    note.textContent = err.message === '409' ? 'This code is not valid for this book.' : "Sending failed. Write to me on WhatsApp or at yaoko.olivier@gmail.com.";
+  }
+}
+// Champ « code promo » : le serveur calcule le prix, la page ne fait que l'afficher.
+function ykCodePromo(fiche, id) {
+  const rang = fiche.querySelector('input[type="email"]').parentElement.cloneNode(true);
+  const champ = rang.querySelector('input'), etiquette = rang.querySelector('label'), message = document.createElement('small');
+  champ.id = champ.name = 'code-' + id; champ.name = 'code'; champ.type = 'text'; champ.required = false; champ.value = '';
+  champ.placeholder = 'E.g. NOEL20'; champ.maxLength = 20; champ.autocapitalize = 'characters'; champ.autocomplete = 'off'; champ.style.textTransform = 'uppercase';
+  etiquette.htmlFor = champ.id; etiquette.textContent = 'Promo code (optional)';
+  message.setAttribute('role', 'status');
+  rang.style.flex = '1 1 100%';
+  rang.appendChild(message);
+  const bouton = fiche.querySelector('button[type="submit"]');
+  bouton.before(rang);
+  let attente, dernier = 0;
+  const verifier = async () => {
+    const code = champ.value.trim(), tour = ++dernier;
+    let r = null;
+    if (code.length >= 3) r = await fetch('/api/code?' + new URLSearchParams({ code, livre: id })).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (tour !== dernier) return;
+    const prix = r && r.prix ? r.prix.toLocaleString('en-US') + ' FCFA' : '';
+    message.textContent = prix ? r.pourcent + '% off: you will pay ' + prix + '.' : r ? 'This code is not valid for this book.' : '';
+    bouton.textContent = 'Confirm payment' + (prix ? ' · ' + prix : '');
+  };
+  champ.addEventListener('input', () => { clearTimeout(attente); attente = setTimeout(verifier, 600); });
+  // Lien envoyé par le vendeur : /livres?code=…&livre=… remplit le code et ouvre le formulaire.
+  const recu = new URLSearchParams(location.search);
+  if (recu.get('code')) {
+    champ.value = recu.get('code').slice(0, 20);
+    verifier();
+    if (recu.get('livre') === id && fiche.showPopover) fiche.showPopover();
   }
 }
 // Livres en vente en ligne : le formulaire mène au paiement, l'e-mail devient obligatoire.
@@ -32,6 +63,7 @@ if (document.querySelector('.fiche-outil.commande')) {
     ville.hidden = true;
     ville.style.display = 'none';
     fiche.querySelector('button[type="submit"]').textContent = 'Confirm payment';
+    ykCodePromo(fiche, id);
     fiche.querySelector('form + p').textContent = 'Secure payment by Paystack. Download your PDF right after.';
   })).catch(() => {});
 }

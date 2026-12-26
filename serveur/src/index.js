@@ -5,6 +5,7 @@
 
 import { noter, chiffres, CLICS } from "./visites.js";
 import * as boutique from "./boutique.js";
+import * as codes from "./codes.js";
 
 const LIVRES = { "commande-0": "L'Art du Prompting", "commande-1": "Créez des vidéos réalistes avec l'IA" };
 const STATUTS = { commandes: ["Nouvelle", "Payée", "Livrée"], messages: ["À traiter", "Répondu"] };
@@ -34,6 +35,7 @@ async function router(request, env, ctx) {
   if (chemin === "/api/commande" && post) return recevoirCommande(request, env, ctx);
   if (chemin === "/api/contact" && post) return recevoirMessage(request, env, ctx);
   if (chemin === "/api/livres" && !post) return livresEnVente(env);
+  if (chemin === "/api/code" && !post) return verifierCode(request, env, url);
   if (chemin === "/achat" && !post) return boutique.pageAchat(request, env, outils(env, ctx), url);
   if (chemin === "/achat/pdf" && request.method === "GET") return boutique.telecharger(request, env, outils(env, ctx), url, LIVRES);
   if (chemin === "/api/clic" && post) return recevoirClic(request, env);
@@ -51,12 +53,15 @@ async function router(request, env, ctx) {
     const m = chemin.match(/^\/admin\/(commandes|messages)\/(statut|supprimer)$/);
     if (m) return modifier(request, env, m[1], m[2]);
     if (chemin === "/admin/liens") return creerLien(request, env);
+    if (chemin === "/admin/codes") return codes.creerCode(request, env, outils(env, ctx), url, LIVRES);
+    if (chemin === "/admin/codes/etat") return codes.changerEtat(request, env, outils(env, ctx), url, LIVRES);
     if (chemin === "/admin/livres/pdf") return boutique.deposerPdf(request, env, outils(env, ctx), url, LIVRES);
     if (chemin === "/admin/livres/essai") return boutique.essai(request, env, outils(env, ctx), url, LIVRES);
   } else {
     if (chemin === "/admin") return pageVisites(env, url);
     if (chemin === "/admin/commandes") return pageCommandes(env);
     if (chemin === "/admin/messages") return pageMessages(env);
+    if (chemin === "/admin/codes") return codes.pageCodes(env, outils(env, ctx), url, LIVRES);
     if (chemin === "/admin/export.csv") return exporter(env);
     if (chemin === "/admin/livres") return boutique.pageLivres(env, outils(env, ctx), url, LIVRES);
   }
@@ -112,6 +117,13 @@ async function livresEnVente(env) {
   return Response.json({ actifs }, { headers: { "Cache-Control": "no-store" } });
 }
 
+// Indique le nouveau prix d'un code promo (limité, pour qu'on ne puisse pas deviner les codes en rafale).
+async function verifierCode(request, env, url) {
+  if (await tropDEssais(request, env, "code", 30, 600)) return new Response("Trop d'essais.", { status: 429 });
+  const promo = await codes.appliquer(env, url.searchParams.get("code"), url.searchParams.get("livre") || "", boutique.PRIX);
+  return Response.json(promo ? { prix: promo.prix, pourcent: promo.pourcent } : {}, { headers: { "Cache-Control": "no-store" } });
+}
+
 async function recevoirCommande(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
@@ -123,8 +135,12 @@ async function recevoirCommande(request, env, ctx) {
     const mail = champ(f, "mail");
     if (!champ(f, "nomc")) return new Response("Champs manquants.", { status: 400 });
     if (!/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(mail)) return new Response("Adresse e-mail nécessaire.", { status: 400 });
+    // Un code saisi mais non valable arrête l'achat : on ne fait jamais payer le plein tarif par surprise.
+    const saisi = champ(f, "code", 30);
+    const promo = saisi ? await codes.appliquer(env, saisi, id, boutique.PRIX) : null;
+    if (saisi && !promo) return new Response("Code promo non valable.", { status: 409 });
     const paiement = await boutique.preparerPaiement(request, env, outils(env, ctx), {
-      id, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
+      id, promo, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
     return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
   }
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.
@@ -299,7 +315,7 @@ progress{width:100%;height:8px;accent-color:#faa606}h2{font-size:18px;color:#271
 .entree{max-width:380px;margin:8vh auto}.entree input,.entree button{width:100%;margin:6px 0}
 .action{display:block;text-align:center;background:#faa606;color:#271d76;font-weight:600;padding:12px 18px;border-radius:10px;text-decoration:none}
 </style></head><body>
-${menu ? `<header><strong>Back-office</strong><a href="/admin">Visites</a><a href="/admin/commandes">Commandes</a><a href="/admin/messages">Messages</a><a href="/admin/livres">Livres</a><a href="/">Voir le site</a><form method="post" action="/admin/deconnexion"><button>Se déconnecter</button></form></header>` : ""}
+${menu ? `<header><strong>Back-office</strong><a href="/admin">Visites</a><a href="/admin/commandes">Commandes</a><a href="/admin/messages">Messages</a><a href="/admin/livres">Livres</a><a href="/admin/codes">Codes promo</a><a href="/">Voir le site</a><form method="post" action="/admin/deconnexion"><button>Se déconnecter</button></form></header>` : ""}
 <main>${corps}</main></body></html>`;
   return new Response(html, { status: statut, headers: {
     "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",

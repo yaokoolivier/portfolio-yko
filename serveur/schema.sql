@@ -29,3 +29,9 @@ CREATE TABLE IF NOT EXISTS paiements (
   reference TEXT PRIMARY KEY, commande INTEGER NOT NULL, livre TEXT NOT NULL, montant INTEGER NOT NULL,
   essai INTEGER NOT NULL DEFAULT 0, paye_le TEXT, telechargements INTEGER NOT NULL DEFAULT 0
 );
+-- Codes promo : « livre » vide = tous les livres, « fin » vide = sans date limite, « max » à 0 = sans limite.
+CREATE TABLE IF NOT EXISTS codes (
+  code TEXT PRIMARY KEY, pourcent INTEGER NOT NULL, livre TEXT NOT NULL DEFAULT '', fin TEXT NOT NULL DEFAULT '',
+  max INTEGER NOT NULL DEFAULT 0, actif INTEGER NOT NULL DEFAULT 1, cree_le TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS codes_utilises (reference TEXT PRIMARY KEY, code TEXT NOT NULL);
