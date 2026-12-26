@@ -1,7 +1,7 @@
 // Réglages du serveur Cloudflare.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "portfolio-yko",
+  "name": "portfolio",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
   // Les pages du site. Le programme passe d'abord partout, sauf sur les images et les scripts (pour compter les visites).
