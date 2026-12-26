@@ -1,0 +1,24 @@
+// Envoi des formulaires Contact et Commande vers le serveur.
+document.addEventListener('submit', (e) => { e.preventDefault(); ykEnvoyer(e.target); });
+// Compte les clics sur WhatsApp, l'e-mail et les réseaux (statistiques du back-office).
+document.addEventListener('click', (e) => {
+  const lien = e.target.closest('a[href]'); if (!lien) return;
+  const h = lien.getAttribute('href');
+  const type = /wa\.me|whatsapp/.test(h) ? 'WhatsApp' : h.startsWith('mailto:') ? 'E-mail' : /linkedin\.com/.test(h) ? 'LinkedIn' : /facebook\.com/.test(h) ? 'Facebook' : /\/\/(www\.)?x\.com/.test(h) ? 'X' : '';
+  if (type) navigator.sendBeacon('/api/clic', new URLSearchParams({ type }));
+});
+async function ykEnvoyer(form) {
+  if (!form.reportValidity()) return;
+  const contact = location.pathname.includes('contact');
+  let note = form.querySelector('.yk-note');
+  if (!note) { note = document.createElement('p'); note.className = 'yk-note'; note.setAttribute('role', 'status'); form.appendChild(note); }
+  note.textContent = 'Sending…';
+  try {
+    const r = await fetch(contact ? '/api/contact' : '/api/commande', { method: 'POST', body: new URLSearchParams([...[...new FormData(form)].map(([k, v]) => [k.replace(/\d+$/, ''), v]), ['page', form.closest('[id]')?.id || '']]) });
+    if (!r.ok) throw new Error(r.status);
+    if (contact) { form.reset(); note.textContent = 'Thank you, your message has been sent.'; }
+    else location.href = 'merci.html';
+  } catch (err) {
+    note.textContent = "Sending failed. Write to me on WhatsApp or at yaoko.olivier@gmail.com.";
+  }
+}

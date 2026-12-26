@@ -1,0 +1,1 @@
+{ "name": "outils-portfolio", "private": true, "dependencies": { "acorn": "^8", "acorn-walk": "^8" } }
