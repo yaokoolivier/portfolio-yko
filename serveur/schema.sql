@@ -37,3 +37,5 @@ CREATE TABLE IF NOT EXISTS codes (
 CREATE TABLE IF NOT EXISTS codes_utilises (reference TEXT PRIMARY KEY, code TEXT NOT NULL);
 -- Acheteurs qui ont coché « mon prénom peut apparaître sur la page Livres ».
 CREATE TABLE IF NOT EXISTS accords_affichage (reference TEXT PRIMARY KEY);
+-- Achats dont le vendeur a autorisé l'affichage (en plus de l'accord de l'acheteur).
+CREATE TABLE IF NOT EXISTS bulles_autorisees (reference TEXT PRIMARY KEY);

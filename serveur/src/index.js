@@ -53,6 +53,7 @@ async function router(request, env, ctx) {
     if (chemin === "/admin/deconnexion") return seDeconnecter(env, session);
     const m = chemin.match(/^\/admin\/(commandes|messages)\/(statut|supprimer)$/);
     if (m) return modifier(request, env, m[1], m[2]);
+    if (chemin === "/admin/commandes/bulle") return basculerBulle(request, env);
     if (chemin === "/admin/liens") return creerLien(request, env);
     if (chemin === "/admin/codes") return codes.creerCode(request, env, outils(env, ctx), url, LIVRES);
     if (chemin === "/admin/codes/etat") return codes.changerEtat(request, env, outils(env, ctx), url, LIVRES);
@@ -106,7 +107,11 @@ const outils = (env, ctx) => ({
   // Vous prévient qu'un paiement vient d'être confirmé.
   prevenir: (request, p) => {
     const sujet = (p.essai ? "Essai réussi : " : p.montant ? "Paiement reçu : " : "Livre offert par code : ") + LIVRES[p.livre];
-    ctx.waitUntil(alerter(env, sujet, [["Livre", LIVRES[p.livre]], ["Montant", p.montant / 100 + " FCFA"]], "", url(request, "/admin/commandes")));
+    ctx.waitUntil((async () => {
+      const accord = p.reference && !p.essai && await env.DB.prepare("SELECT 1 FROM accords_affichage WHERE reference = ?").bind(p.reference).first();
+      await alerter(env, sujet, [["Livre", LIVRES[p.livre]], ["Montant", p.montant / 100 + " FCFA"],
+        ...(accord ? [["Bulle sur la page Livres", "l'acheteur accepte : autorisez-la dans Commandes"]] : [])], "", url(request, "/admin/commandes"));
+    })());
     ctx.waitUntil(alerterWhatsApp(env, "Paiement reçu sur votre portfolio", url(request, "/admin/commandes")));
   },
 });
@@ -118,11 +123,12 @@ async function livresEnVente(env) {
   return Response.json({ actifs }, { headers: { "Cache-Control": "no-store" } });
 }
 
-// Derniers achats réels (argent encaissé, pas d'essai, pas de livre offert), avec l'accord de l'acheteur.
+// Derniers achats réels (argent encaissé, pas d'essai, pas de livre offert), avec l'accord de l'acheteur
+// et l'autorisation du vendeur.
 // Seuls le prénom, le titre du livre et l'ancienneté sortent d'ici.
 async function achatsRecents(env) {
   const { results } = await env.DB.prepare(`SELECT c.prenom, p.livre, CAST(julianday(date('now')) - julianday(date(p.paye_le)) AS INTEGER) AS jours
-    FROM accords_affichage a JOIN paiements p USING (reference) JOIN commandes c ON c.id = p.commande
+    FROM accords_affichage a JOIN bulles_autorisees b USING (reference) JOIN paiements p USING (reference) JOIN commandes c ON c.id = p.commande
     WHERE p.paye_le IS NOT NULL AND p.essai = 0 AND p.montant > 0 AND p.paye_le > datetime('now', '-90 days') ORDER BY p.paye_le DESC LIMIT 20`).all();
   const achats = results.map((r) => ({ prenom: (/^[\p{L}'’-]{2,20}/u.exec(r.prenom.trim()) || [""])[0], livre: LIVRES[r.livre], jours: r.jours }))
     .filter((r) => r.prenom && r.livre);
@@ -349,11 +355,28 @@ const actions = (table, r) => `<p><form method="post" action="/admin/${table}/st
 <select name="statut" aria-label="Statut">${STATUTS[table].map((s) => `<option${s === r.statut ? " selected" : ""}>${s}</option>`).join("")}</select> <button>Enregistrer</button></form></p>
 <details><summary>Supprimer les données</summary><p><form method="post" action="/admin/${table}/supprimer"><input type="hidden" name="id" value="${r.id}"><button class="rouge">Confirmer la suppression définitive</button></form></p></details>`;
 
+// Autorise (ou retire) l'affichage d'un achat sur la page Livres, si l'acheteur a lui-même accepté.
+async function basculerBulle(request, env) {
+  const f = await lireFormulaire(request), id = Number(f?.get("id"));
+  const a = await env.DB.prepare(`SELECT a.reference, b.reference AS autorisee FROM accords_affichage a JOIN paiements p USING (reference)
+    LEFT JOIN bulles_autorisees b USING (reference) WHERE p.commande = ? AND p.paye_le IS NOT NULL AND p.essai = 0 AND p.montant > 0`).bind(id).first();
+  if (a) await env.DB.prepare(a.autorisee ? "DELETE FROM bulles_autorisees WHERE reference = ?" : "INSERT OR IGNORE INTO bulles_autorisees (reference) VALUES (?)").bind(a.reference).run();
+  return aller("/admin/commandes");
+}
+
 async function pageCommandes(env) {
   const { results } = await env.DB.prepare("SELECT * FROM commandes ORDER BY id DESC LIMIT 200").all();
+  // Achats payés dont l'acheteur accepte d'être affiché sur la page Livres.
+  const { results: accords } = await env.DB.prepare(`SELECT p.commande, b.reference AS autorisee FROM accords_affichage a JOIN paiements p USING (reference)
+    LEFT JOIN bulles_autorisees b USING (reference) WHERE p.paye_le IS NOT NULL AND p.essai = 0 AND p.montant > 0`).all();
+  const bulle = (r) => {
+    const a = accords.find((x) => x.commande === r.id);
+    return a ? `<p><small>L'acheteur accepte que son prénom soit affiché. ${a.autorisee ? "<b>Bulle affichée sur la page Livres.</b>" : "En attente de votre autorisation."}</small><br>
+<form method="post" action="/admin/commandes/bulle"><input type="hidden" name="id" value="${r.id}"><button${a.autorisee ? ' class="rouge"' : ""}>${a.autorisee ? "Retirer la bulle" : "Autoriser la bulle"}</button></form></p>` : "";
+  };
   return page("Commandes", `<h1>Commandes (${results.length})</h1><p><a href="/admin/export.csv">Exporter pour Excel</a></p>` +
     (results.map((r) => `<article><strong>${e(r.prenom || r.email)} ${e(r.nom)}</strong> · ${e(r.livre)}<br><small>${e(r.cree_le)} · ${e(r.ville)} ${e(r.email)}</small><br>
-${r.whatsapp ? `<a href="${lienWhatsApp(r.whatsapp)}" rel="noreferrer">WhatsApp ${e(r.whatsapp)}</a>` : ""}${actions("commandes", r)}</article>`).join("") || "<p>Aucune commande pour le moment.</p>"));
+${r.whatsapp ? `<a href="${lienWhatsApp(r.whatsapp)}" rel="noreferrer">WhatsApp ${e(r.whatsapp)}</a>` : ""}${bulle(r)}${actions("commandes", r)}</article>`).join("") || "<p>Aucune commande pour le moment.</p>"));
 }
 
 async function pageMessages(env) {
