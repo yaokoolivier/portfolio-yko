@@ -116,17 +116,17 @@ async function recevoirCommande(request, env, ctx) {
   const f = await lireFormulaire(request);
   if (!f) return new Response("Trop long.", { status: 413 });
   const id = champ(f, "page"), livre = LIVRES[id], prenom = champ(f, "prenom"), wa = champ(f, "wa", 30);
-  if (!livre) return new Response("Champs manquants.", { status: 400 });
+  if (!livre || !prenom || wa.replace(/\D/g, "").length < 8) return new Response("Champs manquants.", { status: 400 });
   if (await tropDEssais(request, env, "envoi", 5, 600)) return new Response("Trop d'envois.", { status: 429 });
   // Livre en vente en ligne : on envoie le client payer chez Paystack.
   if (await boutique.enVente(env, id)) {
     const mail = champ(f, "mail");
+    if (!champ(f, "nomc")) return new Response("Champs manquants.", { status: 400 });
     if (!/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(mail)) return new Response("Adresse e-mail nécessaire.", { status: 400 });
     const paiement = await boutique.preparerPaiement(request, env, outils(env, ctx), {
       id, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
     return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
   }
-  if (!prenom || wa.replace(/\D/g, "").length < 8) return new Response("Champs manquants.", { status: 400 });
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.
   await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?)")
     .bind(livre, prenom, champ(f, "nomc"), wa, champ(f, "mail"), champ(f, "ville")).run();
