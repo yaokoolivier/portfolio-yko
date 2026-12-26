@@ -19,6 +19,6 @@ async function ykEnvoyer(form) {
     if (contact) { form.reset(); note.textContent = 'Merci, votre message est bien envoyé.'; }
     else location.href = 'merci.html';
   } catch (err) {
-    note.textContent = "L'envoi a échoué. Écrivez-moi sur WhatsApp ou à contact@yaokoffiolivier.com.";
+    note.textContent = "L'envoi a échoué. Écrivez-moi sur WhatsApp ou à yaoko.olivier@gmail.com.";
   }
 }
