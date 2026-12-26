@@ -19,11 +19,16 @@
     "« L'Art du Prompting » : 2 500 FCFA, PDF téléchargeable après paiement.",
     "« Créez des vidéos réalistes » : " + (enVente2 ? '2 500 FCFA, PDF téléchargeable après paiement.' : '2 500 FCFA à sa sortie.'),
   ]);
+  // Aperçu pour le vendeur (adresse terminée par ?apercu=1) : des clients imaginaires, toujours marqués « EXEMPLE ».
+  const apercu = new URLSearchParams(location.search).get('apercu') === '1';
+  const exemples = [1, 2, 3, 4, 5, 6].map((n) => (en ? 'EXAMPLE: Customer ' : 'EXEMPLE : Client ') + n + (en ? ' bought “' : ' a acheté « ')
+    + (n % 2 ? "L'Art du Prompting" : "Créez des vidéos réalistes avec l'IA") + (en ? '” ' : ' » ') + quand((n % 3) + 1));
   const lire = (adresse, defaut) => fetch(adresse).then((r) => r.json()).catch(() => defaut);
   Promise.all([lire('/api/achats', { achats: [] }), lire('/api/livres', { actifs: [] })]).then(([{ achats }, { actifs }]) => {
     achats.sort(() => Math.random() - 0.5);
     const phrases = achats.map((a) => a.prenom + (en ? ' bought “' : ' a acheté « ') + a.livre + (en ? '” ' : ' » ') + quand(a.jours));
-    const utiles = actifs.includes('commande-0') ? messages(actifs.includes('commande-1')) : [];
+    if (apercu) phrases.splice(0, phrases.length, ...exemples);
+    const utiles = !apercu && actifs.includes('commande-0') ? messages(actifs.includes('commande-1')) : [];
     if (!phrases.length && !utiles.length) return;
     const boite = document.createElement('div'), texte = document.createElement('span'), fermer = document.createElement('button');
     boite.setAttribute('role', 'status');
@@ -38,7 +43,7 @@
       // Pas de notification par-dessus le formulaire d'achat ouvert.
       if (document.querySelector('.fiche-outil:popover-open')) { attente = setTimeout(suivant, 5000); return; }
       // D'abord chaque achat une fois (une information sur deux), puis les informations en boucle.
-      const achat = i % 2 === 0 ? phrases.shift() : undefined;
+      const achat = apercu || i % 2 === 0 ? phrases.shift() : undefined;
       texte.textContent = achat || utiles.shift() || phrases.shift();
       i += 1;
       if (!texte.textContent) return;
