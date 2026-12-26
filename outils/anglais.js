@@ -42,3 +42,4 @@ fs.writeFileSync(path.join(EN, 'formulaires.js'), L.js(fs.readFileSync(path.join
   .replace("'merci.html'", "'merci.html'"));
 console.log(PAGES.length, 'pages anglaises.', oublis.size, 'textes laissés tels quels.');
 if (process.argv.includes('--oublis')) console.log([...oublis].join(' | '));
+require('./entetes');
