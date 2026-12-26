@@ -35,6 +35,7 @@ async function router(request, env, ctx) {
   if (chemin === "/api/commande" && post) return recevoirCommande(request, env, ctx);
   if (chemin === "/api/contact" && post) return recevoirMessage(request, env, ctx);
   if (chemin === "/api/livres" && !post) return livresEnVente(env);
+  if (chemin === "/api/achats" && !post) return achatsRecents(env);
   if (chemin === "/api/code" && !post) return verifierCode(request, env, url);
   if (chemin === "/achat" && !post) return boutique.pageAchat(request, env, outils(env, ctx), url);
   if (chemin === "/achat/pdf" && request.method === "GET") return boutique.telecharger(request, env, outils(env, ctx), url, LIVRES);
@@ -117,6 +118,17 @@ async function livresEnVente(env) {
   return Response.json({ actifs }, { headers: { "Cache-Control": "no-store" } });
 }
 
+// Derniers achats réels (argent encaissé, pas d'essai, pas de livre offert), avec l'accord de l'acheteur.
+// Seuls le prénom, le titre du livre et l'ancienneté sortent d'ici.
+async function achatsRecents(env) {
+  const { results } = await env.DB.prepare(`SELECT c.prenom, p.livre, CAST(julianday(date('now')) - julianday(date(p.paye_le)) AS INTEGER) AS jours
+    FROM accords_affichage a JOIN paiements p USING (reference) JOIN commandes c ON c.id = p.commande
+    WHERE p.paye_le IS NOT NULL AND p.essai = 0 AND p.montant > 0 AND p.paye_le > datetime('now', '-90 days') ORDER BY p.paye_le DESC LIMIT 20`).all();
+  const achats = results.map((r) => ({ prenom: (/^[\p{L}'’-]{2,20}/u.exec(r.prenom.trim()) || [""])[0], livre: LIVRES[r.livre], jours: r.jours }))
+    .filter((r) => r.prenom && r.livre);
+  return Response.json({ achats }, { headers: { "Cache-Control": "no-store" } });
+}
+
 // Indique le nouveau prix d'un code promo (limité, pour qu'on ne puisse pas deviner les codes en rafale).
 async function verifierCode(request, env, url) {
   if (await tropDEssais(request, env, "code", 30, 600)) return new Response("Trop d'essais.", { status: 429 });
@@ -141,7 +153,7 @@ async function recevoirCommande(request, env, ctx) {
     if (saisi && !promo) return new Response("Code promo non valable.", { status: 409 });
     const acheter = promo && promo.prix === 0 ? boutique.offrir : boutique.preparerPaiement;
     const paiement = await acheter(request, env, outils(env, ctx), {
-      id, promo, titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
+      id, promo, accord: champ(f, "accord") === "oui", titre: livre, langue: champ(f, "langue", 2), client: { prenom, nom: champ(f, "nomc"), wa, mail, ville: champ(f, "ville") } });
     return paiement ? Response.json({ ok: true, paiement }) : new Response("Paiement indisponible.", { status: 502 });
   }
   // Les « ? » évitent qu'un texte saisi soit exécuté comme une commande de la base.

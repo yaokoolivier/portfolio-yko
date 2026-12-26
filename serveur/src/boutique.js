@@ -31,7 +31,7 @@ function paystack(env, chemin, corps) {
 }
 
 // Enregistre la commande, puis demande à Paystack l'adresse de sa page de paiement.
-export async function preparerPaiement(request, env, o, { id, titre, client, langue, promo }) {
+export async function preparerPaiement(request, env, o, { id, titre, client, langue, promo, accord }) {
   const montant = promo ? promo.prix * 100 : MONTANT;
   const reference = "yk-" + o.hex(crypto.getRandomValues(new Uint8Array(16)));
   const essai = mode(env) === "test" ? 1 : 0;
@@ -40,6 +40,7 @@ export async function preparerPaiement(request, env, o, { id, titre, client, lan
   await env.DB.prepare("INSERT INTO paiements (reference, commande, livre, montant, essai) VALUES (?,?,?,?,?)")
     .bind(reference, ligne.id, id, montant, essai).run();
   if (promo) await env.DB.prepare("INSERT INTO codes_utilises (reference, code) VALUES (?,?)").bind(reference, promo.code).run();
+  if (accord) await env.DB.prepare("INSERT INTO accords_affichage (reference) VALUES (?)").bind(reference).run();
   const r = await paystack(env, "/transaction/initialize", {
     email: client.mail, amount: montant, currency: "XOF", reference,
     callback_url: new URL("/achat" + (langue === "en" ? "?lang=en" : ""), request.url).href,

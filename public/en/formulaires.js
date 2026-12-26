@@ -65,6 +65,13 @@ if (document.querySelector('.fiche-outil.commande')) {
     ville.style.display = 'none';
     fiche.querySelector('button[type="submit"]').textContent = 'Confirm payment';
     ykCodePromo(fiche, id);
+    // Accord facultatif, décoché par défaut, pour les notifications d'achats.
+    const accord = document.createElement('label'), case_ = document.createElement('input');
+    case_.type = 'checkbox'; case_.name = 'accord'; case_.value = 'oui';
+    case_.style.cssText = 'flex:none;width:20px;height:20px;accent-color:#271d76';
+    accord.style.cssText = 'flex:1 1 100%;display:flex;gap:10px;align-items:flex-start;font-size:14px;color:#2e2e48';
+    accord.append(case_, 'I agree that my first name may appear on this page after my purchase (optional).');
+    fiche.querySelector('button[type="submit"]').before(accord);
     fiche.querySelector('form + p').textContent = 'Secure payment by Paystack. Download your PDF right after.';
   })).catch(() => {});
 }

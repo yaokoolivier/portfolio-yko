@@ -35,3 +35,5 @@ CREATE TABLE IF NOT EXISTS codes (
   max INTEGER NOT NULL DEFAULT 0, actif INTEGER NOT NULL DEFAULT 1, cree_le TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS codes_utilises (reference TEXT PRIMARY KEY, code TEXT NOT NULL);
+-- Acheteurs qui ont coché « mon prénom peut apparaître sur la page Livres ».
+CREATE TABLE IF NOT EXISTS accords_affichage (reference TEXT PRIMARY KEY);
