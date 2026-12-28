@@ -7,9 +7,8 @@
 // et les PDF déposés dans /admin/livres (rangés dans un espace privé « KV », invisible du public).
 
 import { UTILISATIONS } from "./codes.js";
+import * as fiches from "./fiches.js";
 
-export const PRIX = 2500; // en FCFA
-const MONTANT = PRIX * 100; // Paystack compte en centièmes, même pour le franc CFA
 const TAILLE_MAX = 25 * 1024 * 1024;
 const TELECHARGEMENTS_MAX = 10;
 const REFERENCE = /^yk-[a-f0-9]{32}$/;
@@ -32,7 +31,8 @@ function paystack(env, chemin, corps) {
 
 // Enregistre la commande, puis demande à Paystack l'adresse de sa page de paiement.
 export async function preparerPaiement(request, env, o, { id, titre, client, langue, promo, accord }) {
-  const montant = promo ? promo.prix * 100 : MONTANT;
+  // Paystack compte en centièmes, même pour le franc CFA.
+  const montant = (promo ? promo.prix : await fiches.prixDe(env, id)) * 100;
   const reference = "yk-" + o.hex(crypto.getRandomValues(new Uint8Array(16)));
   const essai = mode(env) === "test" ? 1 : 0;
   const ligne = await env.DB.prepare("INSERT INTO commandes (livre, prenom, nom, whatsapp, email, ville) VALUES (?,?,?,?,?,?) RETURNING id")
@@ -187,11 +187,12 @@ export async function pageLivres(env, o, url, titres, message = "") {
   const etat = { live: "Clé réelle : les visiteurs peuvent payer.", test: "Clé de test : seuls vos essais ci-dessous passent par Paystack. Les visiteurs voient l'ancien formulaire.", "": "Aucune clé Paystack : ajoutez le secret PAYSTACK_CLE_SECRETE chez Cloudflare." }[mode(env)];
   const blocs = await Promise.all(Object.entries(titres).map(async ([id, titre]) => {
     const depose = await aLePdf(env, id);
-    return `<article><strong>${o.e(titre)}</strong> · ${PRIX} FCFA<br><small>${depose ? "PDF déposé." : "Pas encore de PDF."}</small>
+    return `<article><strong>${o.e(titre)}</strong> · ${await fiches.prixDe(env, id)} FCFA<br><small>${depose ? "PDF déposé." : "Pas encore de PDF."}</small>
 <p><form method="post" action="/admin/livres/pdf" enctype="multipart/form-data"><input type="hidden" name="livre" value="${id}"><input type="file" name="pdf" accept="application/pdf" required> <button>${depose ? "Remplacer le PDF" : "Déposer le PDF"}</button></form></p>
 ${depose && mode(env) === "test" ? `<p><form method="post" action="/admin/livres/essai"><input type="hidden" name="livre" value="${id}"><input type="email" name="email" placeholder="Votre e-mail" required> <button>Faire un achat test</button></form></p>` : ""}</article>`;
   }));
   return o.page("Livres", `<h1>Livres</h1>${message}<p>${etat}</p>${blocs.join("")}
+<h2>Résumé et prix</h2>${await fiches.formulaires(env, o, url, titres)}
 <h2>À copier dans Paystack (Webhook URL)</h2><p>${o.e(url.origin)}/api/paystack</p>`);
 }
 

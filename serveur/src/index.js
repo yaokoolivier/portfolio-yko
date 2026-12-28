@@ -6,6 +6,7 @@
 import { noter, chiffres, CLICS } from "./visites.js";
 import * as boutique from "./boutique.js";
 import * as codes from "./codes.js";
+import * as fiches from "./fiches.js";
 
 const LIVRES = { "commande-0": "L'Art du Prompting", "commande-1": "Créez des vidéos réalistes avec l'IA" };
 const STATUTS = { commandes: ["Nouvelle", "Payée", "Livrée"], messages: ["À traiter", "Répondu"] };
@@ -53,6 +54,10 @@ async function router(request, env, ctx) {
     if (chemin === "/admin/deconnexion") return seDeconnecter(env, session);
     const m = chemin.match(/^\/admin\/(commandes|messages)\/(statut|supprimer)$/);
     if (m) return modifier(request, env, m[1], m[2]);
+    if (chemin === "/admin/livres/fiche") {
+      const message = await fiches.enregistrer(request, env, outils(env, ctx), LIVRES);
+      return boutique.pageLivres(env, outils(env, ctx), url, LIVRES, `<p role="alert"><strong>${e(message)}</strong></p>`);
+    }
     if (chemin === "/admin/commandes/bulle") return basculerBulle(request, env);
     if (chemin === "/admin/liens") return creerLien(request, env);
     if (chemin === "/admin/codes") return codes.creerCode(request, env, outils(env, ctx), url, LIVRES);
@@ -74,7 +79,8 @@ async function router(request, env, ctx) {
 
 // Sert la page demandée, puis la compte dans les statistiques sans faire attendre le visiteur.
 async function servir(request, env, ctx, url) {
-  const reponse = await env.ASSETS.fetch(request);
+  const langueLivres = fiches.estPageLivres(url.pathname);
+  const reponse = langueLivres ? await fiches.pagePublique(request, env, langueLivres) : await env.ASSETS.fetch(request);
   if (request.method === "GET" && (reponse.status === 200 || reponse.status === 304)) {
     const cv = url.pathname.endsWith(".pdf");
     const page = /^\/(index)?$/.test(url.pathname) ? "Accueil" : url.pathname.slice(1).replace(/\.html$/, "");
@@ -138,7 +144,7 @@ async function achatsRecents(env) {
 // Indique le nouveau prix d'un code promo (limité, pour qu'on ne puisse pas deviner les codes en rafale).
 async function verifierCode(request, env, url) {
   if (await tropDEssais(request, env, "code", 30, 600)) return new Response("Trop d'essais.", { status: 429 });
-  const promo = await codes.appliquer(env, url.searchParams.get("code"), url.searchParams.get("livre") || "", boutique.PRIX);
+  const promo = await codes.appliquer(env, url.searchParams.get("code"), url.searchParams.get("livre") || "", await fiches.prixDe(env, url.searchParams.get("livre") || ""));
   return Response.json(promo ? { prix: promo.prix, pourcent: promo.pourcent } : {}, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -155,7 +161,7 @@ async function recevoirCommande(request, env, ctx) {
     if (!/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(mail)) return new Response("Adresse e-mail nécessaire.", { status: 400 });
     // Un code saisi mais non valable arrête l'achat : on ne fait jamais payer le plein tarif par surprise.
     const saisi = champ(f, "code", 30);
-    const promo = saisi ? await codes.appliquer(env, saisi, id, boutique.PRIX) : null;
+    const promo = saisi ? await codes.appliquer(env, saisi, id, await fiches.prixDe(env, id)) : null;
     if (saisi && !promo) return new Response("Code promo non valable.", { status: 409 });
     const acheter = promo && promo.prix === 0 ? boutique.offrir : boutique.preparerPaiement;
     const paiement = await acheter(request, env, outils(env, ctx), {

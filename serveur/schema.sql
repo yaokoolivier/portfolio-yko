@@ -39,3 +39,5 @@ CREATE TABLE IF NOT EXISTS codes_utilises (reference TEXT PRIMARY KEY, code TEXT
 CREATE TABLE IF NOT EXISTS accords_affichage (reference TEXT PRIMARY KEY);
 -- Achats dont le vendeur a autorisé l'affichage (en plus de l'accord de l'acheteur).
 CREATE TABLE IF NOT EXISTS bulles_autorisees (reference TEXT PRIMARY KEY);
+-- Résumé et prix des livres choisis dans le back-office.
+CREATE TABLE IF NOT EXISTS reglages_livres (livre TEXT PRIMARY KEY, prix INTEGER NOT NULL, resume_fr TEXT NOT NULL, resume_en TEXT NOT NULL);
